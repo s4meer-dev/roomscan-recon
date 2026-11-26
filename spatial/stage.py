@@ -69,3 +69,6 @@ def record_stage(stage: str, out_dir: Path, device: str = "cpu", params: dict | 
                 notes=rec.notes,
             )
             (out_dir / "meta.json").write_text(meta.model_dump_json(indent=1))
+
+
+__all__ = ["StageRecorder", "record_stage"]
