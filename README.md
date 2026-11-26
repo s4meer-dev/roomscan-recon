@@ -78,3 +78,44 @@ python -m recon.cli run \
 * [Pipeline Phases](docs/03-PHASES.md)
 * [Task Tracker](docs/04-TASKS.md)
 * [Data Formats & Interfaces](docs/INTERFACES.md)
+
+---
+
+## Development
+
+### Install development dependencies
+
+```bash
+uv sync --extra cpu --dev
+```
+
+### Run the fast test gate
+
+```bash
+uv run pytest -m light
+uv run ruff check
+```
+
+### Pre-commit hooks
+
+```bash
+pre-commit install
+```
+
+### Commit conventions
+
+Use conventional commit messages: `feat(scope): ...`, `fix(scope): ...`,
+`docs: ...`, `test: ...`, `ci: ...`, `tooling: ...`. Include the task ID
+(`T-NNN`) from `docs/04-TASKS.md` when applicable.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution workflow.
+
+---
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting policy.
