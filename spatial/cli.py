@@ -22,6 +22,8 @@ def validate_bundle_cmd(
     skip_checksums: bool = False,
 ):
     """Validate a Scan Bundle; exit code 1 when there is at least one error."""
+    if not bundle.exists():
+        raise typer.BadParameter(f"bundle directory does not exist: {bundle}")
     from formats.scanbundle import validate_bundle
 
     issues, man = validate_bundle(bundle, check_checksums=not skip_checksums)
