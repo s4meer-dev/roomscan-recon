@@ -5,3 +5,24 @@ scripts/hooks/*.sh          text eol=lf
 .githooks/*                 text eol=lf
 docs/00-PROJECT-CHARTER.md  text eol=lf
 docs/.charter.sha256        text eol=lf
+
+# Python source files - normalize line endings
+*.py                        text eol=lf
+
+# Markdown documentation
+*.md                        text eol=lf
+
+# YAML and JSON config files
+*.yml                       text eol=lf
+*.yaml                      text eol=lf
+*.json                      text eol=lf
+
+# TOML configuration
+*.toml                      text eol=lf
+
+# Binary files
+*.png                       binary
+*.jpg                       binary
+*.ply                       binary
+*.bin                       binary
+*.db                        binary
