@@ -34,6 +34,22 @@ def run(
         max_threads=max_threads,
         memory_gb=memory_gb,
     )
+    if not spatial_map.exists():
+        raise typer.BadParameter(f"spatial_map directory does not exist: {spatial_map}")
+    if not (spatial_map / "cameras.json").exists() and not (spatial_map / "cameras" / "cameras.json").exists():
+        raise typer.BadParameter(f"spatial_map is missing cameras.json: {spatial_map}")
+    if resolution_level < 0:
+        raise typer.BadParameter(f"--resolution-level must be >= 0, got {resolution_level}")
+    if splat not in ("auto", "yes", "no"):
+        raise typer.BadParameter(f"--splat must be auto|yes|no, got {splat!r}")
+    if splat_steps < 1:
+        raise typer.BadParameter(f"--splat-steps must be >= 1, got {splat_steps}")
+    if heldout_every < 0:
+        raise typer.BadParameter(f"--heldout-every must be >= 0, got {heldout_every}")
+    if max_threads < 1:
+        raise typer.BadParameter(f"--max-threads must be >= 1, got {max_threads}")
+    if memory_gb is not None and memory_gb <= 0:
+        raise typer.BadParameter(f"--memory-gb must be > 0, got {memory_gb}")
     r = run_reconstruction(
         spatial_map, out, d, splat=splat, splat_steps=splat_steps, heldout_every=heldout_every
     )
