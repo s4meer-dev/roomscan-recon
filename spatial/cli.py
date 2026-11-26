@@ -293,6 +293,16 @@ def run(
     ] = False,
 ):
     """Phases 1-6 in one command -> <out>/spatial_map (docs/INTERFACES.md §6)."""
+    if not src.exists():
+        raise typer.BadParameter(f"src directory does not exist: {src}")
+    if stride < 1:
+        raise typer.BadParameter(f"--stride must be >= 1, got {stride}")
+    if downscale < 1:
+        raise typer.BadParameter(f"--downscale must be >= 1, got {downscale}")
+    if phase3_downscale < 1:
+        raise typer.BadParameter(f"--phase3-downscale must be >= 1, got {phase3_downscale}")
+    if prior not in ("gt", "gt_noisy", "device", "none"):
+        raise typer.BadParameter(f"--prior must be gt|gt_noisy|device|none, got {prior!r}")
     from spatial.fusion.tsdf import TSDFParams
     from spatial.io.keyframes import KeyframeParams
     from spatial.phase3 import Phase3Config
