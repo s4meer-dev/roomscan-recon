@@ -247,6 +247,10 @@ def room(
     seed: int = 0,
 ):
     """Phase 5: planes + room shell -> planes.json, room.json (docs/INTERFACES.md §4)."""
+    if not cloud.exists():
+        raise typer.BadParameter(f"cloud file does not exist: {cloud}")
+    if voxel <= 0:
+        raise typer.BadParameter(f"--voxel must be > 0, got {voxel}")
     from formats.models import Priors
     from spatial.room.planes import PlaneParams
     from spatial.room.run import run_room
