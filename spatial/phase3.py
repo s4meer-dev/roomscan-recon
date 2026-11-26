@@ -395,4 +395,4 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
         return rec.metrics
 
 
-__all__ = ["Phase3Config", "run_phase3", "load_poses", "sha256_file"]
+__all__ = ["Phase3Config", "run_phase3", "load_poses", "perturb_poses", "select_frames"]
