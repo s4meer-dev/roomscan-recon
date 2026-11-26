@@ -17,6 +17,10 @@ def rel_posix(path: Path, root: Path) -> str:
 
 
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    \"\"\"Compute SHA-256 hex digest of a file.
+
+    Reads the file in 1 MiB chunks for memory efficiency.
+    \"\"\"
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while b := f.read(chunk):
