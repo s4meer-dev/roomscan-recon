@@ -213,7 +213,7 @@ def ingest(
         meta = WorkspaceMeta(
             dataset=dataset,
             scene=ds.scene,
-            source_path=str(src),
+            source_path=src.as_posix(),
             frame_ids_source=[f.index for f in frames],
             stride=stride,
             max_frames=max_frames,
