@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-def pose_from_tq_xyzw(t, q_xyzw) -> np.ndarray:
+def pose_from_tq_xyzw(t: np.ndarray, q_xyzw: np.ndarray) -> np.ndarray:
     """4x4 from translation + quaternion in (x, y, z, w) order (TUM, scipy)."""
     T = np.eye(4)
     T[:3, :3] = Rotation.from_quat(q_xyzw).as_matrix()  # scipy uses scalar-last
