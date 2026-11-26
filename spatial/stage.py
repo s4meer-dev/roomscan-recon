@@ -26,7 +26,7 @@ class StageRecorder:
         self.inputs[str(path)] = digest or sha256_file(path)
 
     def add_output(self, path: Path):
-        self.outputs[str(path.relative_to(self.out_dir.parent))] = sha256_file(path)
+        self.outputs[path.relative_to(self.out_dir.parent).as_posix()] = sha256_file(path)
 
 
 @contextmanager
