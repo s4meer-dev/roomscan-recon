@@ -328,4 +328,7 @@ def run(
 
 
 if __name__ == "__main__":
+    from spatial.utils import setup_logging
+
+    setup_logging()
     app()
