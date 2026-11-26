@@ -172,6 +172,26 @@ def phase3(
     pose_source: Annotated[str, typer.Option(help="refined | gt (oracle only)")] = "refined",
 ):
     """Phase 3: depth maps + fused point cloud (docs/INTERFACES.md §3)."""
+    if not workspace.exists():
+        raise typer.BadParameter(f"workspace directory does not exist: {workspace}")
+    if not (workspace / "priors.json").exists():
+        raise typer.BadParameter(f"priors.json not found in {workspace}")
+    if not (workspace / "alignment.json").exists():
+        raise typer.BadParameter(f"alignment.json not found in {workspace}")
+    if voxel <= 0:
+        raise typer.BadParameter(f"--voxel must be > 0, got {voxel}")
+    if downscale < 1:
+        raise typer.BadParameter(f"--downscale must be >= 1, got {downscale}")
+    if device not in ("cpu", "cuda"):
+        raise typer.BadParameter(f"--device must be cpu|cuda, got {device!r}")
+    if depth_source not in ("sensor", "mvs", "mono", "auto"):
+        raise typer.BadParameter(f"--depth-source must be sensor|mvs|mono|auto, got {depth_source!r}")
+    if model not in ("small", "base", "large"):
+        raise typer.BadParameter(f"--model must be small|base|large, got {model!r}")
+    if model_kind not in ("metric", "relative"):
+        raise typer.BadParameter(f"--model-kind must be metric|relative, got {model_kind!r}")
+    if pose_source not in ("refined", "gt"):
+        raise typer.BadParameter(f"--pose-source must be refined|gt, got {pose_source!r}")
     from dataclasses import replace
 
     from spatial.fusion.tsdf import TSDFParams
