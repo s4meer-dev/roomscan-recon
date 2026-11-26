@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from formats.models import StageMeta
-from formats.util import PeakRam, sha256_file, versions
+from formats.util import PeakRam, rel_posix, sha256_file, versions
 
 
 class StageRecorder:
@@ -26,7 +26,7 @@ class StageRecorder:
         self.inputs[str(path)] = digest or sha256_file(path)
 
     def add_output(self, path: Path):
-        self.outputs[path.relative_to(self.out_dir.parent).as_posix()] = sha256_file(path)
+        self.outputs[rel_posix(path, self.out_dir.parent)] = sha256_file(path)
 
 
 @contextmanager

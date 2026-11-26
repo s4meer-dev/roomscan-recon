@@ -35,7 +35,7 @@ from spatial.depth.mvs import MVSParams, load_mvs_depths, run_openmvs_depth
 from spatial.depth.sources import MonoDepth, SensorDepth
 from spatial.fusion.clean import CleanParams, clean
 from spatial.fusion.tsdf import TSDF, TSDFParams
-from spatial.stage import record_stage, sha256_file
+from spatial.stage import record_stage
 
 
 @dataclass

@@ -13,7 +13,7 @@ from pathlib import Path
 from formats.models import OutputEntry, ReconstructionManifest
 from formats.spatial_map import MANIFEST as SM_MANIFEST
 from formats.spatial_map import load_spatial_map
-from formats.util import PeakRam, sha256_file, versions
+from formats.util import PeakRam, rel_posix, sha256_file, versions
 from recon.dense import DenseParams, run_dense_mesh_texture
 from recon.evaluate import heldout_render_metrics, split_names
 from recon.sparse import SparseScene, check_scene
@@ -59,10 +59,10 @@ def run_reconstruction(
             run = run_dense_mesh_texture(scene, out, dense, train_names if heldout_every else None)
             timings |= {f"openmvs_{k}": v for k, v in run["timings_s"].items()}
             dense_files = sorted(
-                str(p.relative_to(out)) for p in (out / "dense").rglob("*") if p.is_file()
+                rel_posix(p, out) for p in (out / "dense").rglob("*") if p.is_file()
             )
             mesh_files = sorted(
-                str(p.relative_to(out)) for p in (out / "mesh").rglob("*") if p.is_file()
+                rel_posix(p, out) for p in (out / "mesh").rglob("*") if p.is_file()
             )
             outputs["dense"] = OutputEntry(
                 status="ok", files=dense_files, metrics={"points": run["stats"]["dense_points"]}
@@ -107,7 +107,7 @@ def run_reconstruction(
                 outputs["splat"] = OutputEntry(
                     status="ok",
                     files=sorted(
-                        str(p.relative_to(out)) for p in (out / "splat").rglob("*") if p.is_file()
+                        rel_posix(p, out) for p in (out / "splat").rglob("*") if p.is_file()
                     ),
                     metrics=m,
                 )
@@ -120,7 +120,7 @@ def run_reconstruction(
     (out / "eval").mkdir(exist_ok=True)
     (out / "eval" / "metrics.json").write_text(json.dumps(eval_metrics, indent=1, default=str))
     files = {
-        str(p.relative_to(out)): sha256_file(p)
+        rel_posix(p, out): sha256_file(p)
         for p in sorted(out.rglob("*"))
         if p.is_file() and p.name != "manifest.json"
     }
