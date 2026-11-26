@@ -56,6 +56,14 @@ def ingest(
     ] = False,
 ):
     """Phase 1: dataset -> workspace."""
+    if not src.exists():
+        raise typer.BadParameter(f"src directory does not exist: {src}")
+    if stride < 1:
+        raise typer.BadParameter(f"--stride must be >= 1, got {stride}")
+    if downscale < 1:
+        raise typer.BadParameter(f"--downscale must be >= 1, got {downscale}")
+    if max_side is not None and max_side < 1:
+        raise typer.BadParameter(f"--max-side must be >= 1, got {max_side}")
     from spatial.io.adapters import LOADERS
     from spatial.io.ingest import check_prior, select_frames
     from spatial.io.ingest import ingest as _ingest
