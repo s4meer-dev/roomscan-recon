@@ -124,6 +124,18 @@ def refine(
     ),
 ):
     """Phase 2: pose refinement -> metric, gravity-aligned sparse/0."""
+    if not run.exists():
+        raise typer.BadParameter(f"run directory does not exist: {run}")
+    if not (run / "workspace").exists():
+        raise typer.BadParameter(f"workspace not found in {run}")
+    if max_image_size < 1:
+        raise typer.BadParameter(f"--max-image-size must be >= 1, got {max_image_size}")
+    if matcher not in ("auto", "exhaustive", "seq"):
+        raise typer.BadParameter(f"--matcher must be auto|exhaustive|seq, got {matcher!r}")
+    if prior_mode not in ("sim3", "ba"):
+        raise typer.BadParameter(f"--prior-mode must be sim3|ba, got {prior_mode!r}")
+    if mapper not in ("incremental", "global"):
+        raise typer.BadParameter(f"--mapper must be incremental|global, got {mapper!r}")
     from spatial.sfm.refine import refine as _refine
 
     r = _refine(
