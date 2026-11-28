@@ -27,6 +27,7 @@ If two files disagree, the owning file wins and the other one is a bug (add a TO
 | Decisions before 2026-11-17 | PROGRESS.md "Decisions and findings log" | frozen record, no backfill |
 | Session history | [handoff/](handoff/) one file per session | main session in `/end-session` |
 | Historical plan | [PLAN.md](PLAN.md) (frozen 2026-11-14; open items moved to 04-TASKS) | nobody |
+| Glossary of 3D terms | [GLOSSARY.md](GLOSSARY.md) | coder |
 | Original program specs | [specs/](specs/) | nobody (source material) |
 
 ## Read order for a new session
