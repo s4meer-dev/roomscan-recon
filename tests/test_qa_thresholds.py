@@ -22,7 +22,8 @@ def test_thresholds_hierarchy():
     # Stricter criteria for pass than warn
     assert t.reg_ratio_pass >= t.reg_ratio_warn
     assert t.reproj_pass_px <= t.reproj_warn_px
-    assert t.min_coverage_floor <= 1.0
+    assert t.floor_coverage_pass >= t.floor_coverage_warn
+    assert t.wall_coverage_pass >= t.wall_coverage_warn
 
 
 def test_thresholds_custom_override():
