@@ -14,6 +14,18 @@ reconstruction and spatial understanding pipeline (Part 3: spatial, Part 4: reco
    and `uv run pytest -m light` before committing.
 5. **Commit** — Use conventional commit messages: `feat(scope): ...`, `fix(scope): ...`,
    `docs: ...`, `test: ...`. Include the task ID when applicable.
+
+### Conventional Commit Conventions
+
+We follow the Conventional Commits specification:
+- `feat(scope)`: New features or major capabilities (e.g. `feat(spatial): add depth alignment filter`)
+- `fix(scope)`: Bug fixes (e.g. `fix(recon): correct UV coordinate flip in obj texturing`)
+- `docs`: Documentation updates or additions (e.g. `docs: update quick start instructions`)
+- `test(scope)`: Adding or updating tests (e.g. `test(qa): add unit tests for thresholds`)
+- `refactor(scope)`: Code refactoring without behavioral changes (e.g. `refactor(formats): add __all__ exports`)
+- `tooling`: Scripts, pre-commit, environment, or CI updates (e.g. `tooling: add verification script`)
+
+Valid scopes: `spatial`, `recon`, `formats`, `router`, `qa`, `export`, `eval`, or omitted for repo-wide changes.
 6. **Open a PR** — Use `.github/pull_request_template.md`. Agents never push; the owner merges.
 
 ## Code style
