@@ -12,15 +12,28 @@ import numpy as np
 from formats.scanbundle import validate_bundle
 from spatial.io.adapters import SourceDataset, SourceFrame
 
+__all__ = ["BundleError", "load_scanbundle"]
+
 # x right, y up, z backward (ARKit / OpenGL) -> x right, y down, z forward (OpenCV)
 _FLIP = np.diag([1.0, -1.0, -1.0, 1.0])
 
 
 class BundleError(ValueError):
-    pass
+    """Raised when a Scan Bundle fails schema validation or file integrity checks."""
 
 
 def load_scanbundle(root: Path) -> SourceDataset:
+    """Validate and adapt a mobile Scan Bundle directory into a SourceDataset.
+
+    Args:
+        root: Directory path containing the Scan Bundle (with manifest.json).
+
+    Returns:
+        SourceDataset ready for ingestion into a Phase 1 workspace.
+
+    Raises:
+        BundleError: If validation fails with one or more error issues.
+    """
     root = Path(root)
     issues, man = validate_bundle(root)
     errors = [i for i in issues if i.level == "error"]
