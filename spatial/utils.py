@@ -12,6 +12,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["ensure_parent", "posix_key", "safe_stem", "setup_logging"]
+
 
 def setup_logging(level: int = logging.INFO) -> None:
     """Configure root logging for the spatial pipeline."""
@@ -19,6 +21,7 @@ def setup_logging(level: int = logging.INFO) -> None:
         level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         datefmt="%Y-%m-%dT%H:%M:%S",
+        force=True,
     )
 
 
@@ -27,7 +30,8 @@ def posix_key(path: Path, base: Path) -> str:
 
     Uses ``.as_posix()`` so manifest keys never contain Windows backslashes.
     """
-    return path.relative_to(base).as_posix()
+    rel = path.relative_to(base).as_posix()
+    return "" if rel == "." else rel
 
 
 def ensure_parent(path: Path) -> None:
@@ -37,4 +41,4 @@ def ensure_parent(path: Path) -> None:
 
 def safe_stem(path: Path) -> str:
     """Return the file stem without any suffixes (e.g. ``frame.001.jpg`` -> ``frame``)."""
-    return path.name.rsplit(".", 1)[0] if "." in path.name else path.name
+    return path.name.split(".", 1)[0] if "." in path.name else path.name
