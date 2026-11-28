@@ -11,16 +11,19 @@ from pathlib import Path
 
 import psutil
 
+__all__ = ["PeakRam", "rel_posix", "sha256_file", "sha256_tree", "versions"]
+
 
 def rel_posix(path: Path, root: Path) -> str:
+    """Return POSIX-style relative path string from root."""
     return path.relative_to(root).as_posix()
 
 
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
-    \"\"\"Compute SHA-256 hex digest of a file.
+    """Compute SHA-256 hex digest of a file.
 
     Reads the file in 1 MiB chunks for memory efficiency.
-    \"\"\"
+    """
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while b := f.read(chunk):
@@ -38,6 +41,7 @@ def sha256_tree(paths: list[Path]) -> str:
 
 
 def versions() -> dict[str, str]:
+    """Return dictionary of runtime Python and core package versions."""
     out = {"python": platform.python_version()}
     for mod in ["numpy", "open3d", "pycolmap", "torch", "transformers", "cv2"]:
         try:
