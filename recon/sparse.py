@@ -15,6 +15,8 @@ except (ImportError, RuntimeError):
 from formats.spatial_map import SpatialMap
 from recon.openmvs import run_tool
 
+__all__ = ["BIN_FILES", "SparseScene", "check_scene", "export_for_openmvs"]
+
 BIN_FILES = ("cameras.bin", "images.bin", "points3D.bin")
 
 
