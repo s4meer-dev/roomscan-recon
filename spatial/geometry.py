@@ -17,6 +17,7 @@ def pose_from_tq_xyzw(t: np.ndarray, q_xyzw: np.ndarray) -> np.ndarray:
 
 
 def invert(T: np.ndarray) -> np.ndarray:
+    """Compute the analytical inverse of a 4x4 SE(3) transformation matrix [R | t]."""
     Ti = np.eye(4)
     Ti[:3, :3] = T[:3, :3].T
     Ti[:3, 3] = -T[:3, :3].T @ T[:3, 3]
@@ -24,7 +25,16 @@ def invert(T: np.ndarray) -> np.ndarray:
 
 
 def umeyama(src: np.ndarray, dst: np.ndarray, with_scale: bool = True):
-    """Least-squares s, R, t with dst ≈ s·R·src + t (Umeyama 1991). src, dst: (N, 3)."""
+    """Compute least-squares Sim(3) or SE(3) alignment dst ≈ s·R·src + t (Umeyama 1991).
+
+    Args:
+        src: (N, 3) source point array.
+        dst: (N, 3) target point array.
+        with_scale: If True, estimate scale factor s; if False, s = 1.0.
+
+    Returns:
+        tuple (s, R, t) where s is scalar scale, R is (3, 3) rotation, t is (3,) translation.
+    """
     mu_s, mu_d = src.mean(0), dst.mean(0)
     xs, xd = src - mu_s, dst - mu_d
     cov = xd.T @ xs / len(src)
@@ -40,7 +50,7 @@ def umeyama(src: np.ndarray, dst: np.ndarray, with_scale: bool = True):
 
 
 def rotation_aligning(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Smallest rotation R with R @ a ∥ b (unit vectors)."""
+    """Compute smallest rotation matrix R aligning unit vector a with b (R @ a ∥ b)."""
     a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
     v, c = np.cross(a, b), float(a @ b)
     if np.linalg.norm(v) < 1e-12:
