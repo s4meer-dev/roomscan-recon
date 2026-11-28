@@ -10,6 +10,8 @@ import numpy as np
 from export.geometry import area, edge_lengths
 from formats.spatial_map import SpatialMap
 
+__all__ = ["measurements", "read_dxf_outline", "write_dxf", "write_svg"]
+
 
 def _poly(sm: SpatialMap) -> np.ndarray:
     p = np.asarray(sm.room.floor_polygon, float)
@@ -90,6 +92,7 @@ def read_dxf_outline(path: Path) -> np.ndarray:
 
 
 def measurements(sm: SpatialMap) -> dict:
+    """Extract metric architectural summary from a SpatialMap (area, perimeter, volume, bbox)."""
     p = _poly(sm)
     r = sm.room
     h = r.ceiling_height_m
