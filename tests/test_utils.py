@@ -28,6 +28,12 @@ def test_posix_key_same_file_returns_empty(tmp_path: Path):
     assert key == ""
 
 
+def test_posix_key_nested_relative(tmp_path: Path):
+    base = tmp_path / "root"
+    child = base / "sub" / "dir" / "file.txt"
+    assert posix_key(child, base) == "sub/dir/file.txt"
+
+
 def test_ensure_parent_creates_directories(tmp_path: Path):
     target = tmp_path / "a" / "b" / "c.txt"
     ensure_parent(target)
@@ -50,6 +56,11 @@ def test_safe_stem_strips_single_suffix():
 
 def test_safe_stem_multi_dot_name():
     assert safe_stem(Path("scan.bundle.v2.json")) == "scan"
+
+
+def test_safe_stem_edge_cases():
+    assert safe_stem(Path(".gitignore")) == ""
+    assert safe_stem(Path("archive.tar.gz")) == "archive"
 
 
 def test_setup_logging_configures_root_logger():
