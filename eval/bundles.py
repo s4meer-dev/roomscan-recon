@@ -153,6 +153,25 @@ def _gap(m):
         f["timestamp_ns"] += 10_000_000_000
 
 
+def _turn(T, deg: float):
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    T = np.asarray(T, float)
+    T[:3, :3] = T[:3, :3] @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return T.tolist()
+
+
+def _snap(m):
+    """Tracking glitch: one frame spun 120 deg within 33 ms."""
+    m["frames"][10]["T_world_camera"] = _turn(m["frames"][10]["T_world_camera"], 120)
+
+
+def _slow_turn(m):
+    """Keyframes: 120 deg between two frames 10 s apart is a normal turn, not a jump."""
+    for f in m["frames"][15:]:
+        f["timestamp_ns"] += 10_000_000_000
+        f["T_world_camera"] = _turn(f["T_world_camera"], 120)
+
+
 def _nan_pose(m):
     m["frames"][3]["T_world_camera"][0][0] = float("nan")
 
@@ -194,6 +213,8 @@ BROKEN: dict[str, tuple[Callable[[Path], None], set[str], set[str]]] = {
     "corrupt_image": (lambda r: _append(r, "images/000002.jpg"), {"E_CHECKSUM"}, set()),
     "missing_depth": (lambda r: _rm(r, "depth/000004.png"), {"E_FILE_MISSING"}, set()),
     "pose_teleport": (lambda r: _edit(r, _teleport), {"E_POSE_TELEPORT"}, set()),
+    "pose_snap": (lambda r: _edit(r, _snap), {"E_POSE_JUMP"}, set()),
+    "slow_big_turn": (lambda r: _edit(r, _slow_turn), set(), {"W_FRAME_GAP"}),
     "nan_pose": (lambda r: _edit(r, _nan_pose), {"E_SCHEMA"}, set()),
     "timestamps_swapped": (lambda r: _edit(r, _swap_ts), {"E_TIMESTAMPS"}, set()),
     "frame_gap": (lambda r: _edit(r, _gap), set(), {"W_FRAME_GAP"}),

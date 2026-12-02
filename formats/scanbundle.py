@@ -127,6 +127,7 @@ def validate_bundle(
     *,
     max_speed_mps: float = 8.0,
     max_step_deg: float = 90.0,
+    max_turn_dps: float = 360.0,
     gap_warn_s: float = 1.0,
     check_checksums: bool = True,
 ) -> tuple[list[Issue], ScanBundleManifest | None]:
@@ -275,10 +276,13 @@ def validate_bundle(
                 f"moved {d:.2f} m in {dts:.2f} s ({d / dts:.1f} m/s)",
                 man.frames[i1].id,
             )
-        if _rot_deg(T0[:3, :3], T1[:3, :3]) > max_step_deg:
+        # A jump is a big turn faster than a hand can turn a phone: keyframes seconds apart may
+        # legitimately differ by more than max_step_deg.
+        turned = _rot_deg(T0[:3, :3], T1[:3, :3])
+        if turned > max_step_deg and turned / dts > max_turn_dps:
             err(
                 "E_POSE_JUMP",
-                f"rotated {_rot_deg(T0[:3, :3], T1[:3, :3]):.0f} deg between frames",
+                f"rotated {turned:.0f} deg in {dts:.2f} s between frames",
                 man.frames[i1].id,
             )
     limited = sum(f.tracking_state != "normal" for f in man.frames)

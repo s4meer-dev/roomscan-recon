@@ -50,7 +50,7 @@ per-pixel confidence semantics, lens-distortion per frame, GPS/compass.
 Errors (bundle is rejected): `E_NO_MANIFEST`, `E_SCHEMA`, `E_VERSION`, `E_CONSENT`,
 `E_FILE_MISSING`, `E_CHECKSUM`, `E_FILE_NOT_LISTED`, `E_DUP_ID`, `E_FRAME_COUNT` (< 20),
 `E_SIZE`, `E_DEPTH_FORMAT`, `E_IMAGE_UNREADABLE`, `E_TIMESTAMPS`, `E_TIER`, `E_POSES_MISSING`,
-`E_GRAVITY`, `E_POSE_NAN`, `E_POSE_TELEPORT` (> 8 m/s), `E_POSE_JUMP` (> 90° between frames).
+`E_GRAVITY`, `E_POSE_NAN`, `E_POSE_TELEPORT` (> 8 m/s), `E_POSE_JUMP` (> 90° between frames and faster than 360°/s; keyframes seconds apart may turn more).
 Warnings: `W_PRIVACY`, `W_UNLISTED_FILE`, `W_INTRINSICS`, `W_FRAME_GAP` (> 1 s),
 `W_GRAVITY_AXIS`, `W_TRACKING` (> 20 % limited tracking).
 Image/depth sizes are checked on a sample of frames (headers only) to keep validation fast.
