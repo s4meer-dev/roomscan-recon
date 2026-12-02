@@ -97,6 +97,11 @@ def _hash(obj) -> str:
     if obj.get("depth_source") not in ("mvs", "hybrid"):  # keep caches of pre-MVS runs valid
         obj.pop("mvs_p", None)
         obj.pop("mvs_conf_min", None)
+    if obj.get("upright", True):  # added later, on by default: it only turns frames rolled by
+        obj.pop("upright", None)  # more than 45 deg (portrait phone scans), so caches stay valid
+    if not obj.get("joint"):  # added later and off by default: keep older caches valid
+        obj.pop("joint", None)
+        obj.pop("joint_p", None)
     ap = obj.get("align_p")
     if ap is not None and getattr(ap, "method", None) == "ransac":
         # keep caches valid: hash as the pre-`method` AlignParams repr did

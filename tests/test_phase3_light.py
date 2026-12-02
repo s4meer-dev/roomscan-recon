@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 
 from spatial.depth.align import AlignParams, apply_alignment, fit_scale, smooth_scales
-from spatial.depth.consistency import ConsistencyParams, consistency_mask, select_neighbours
+from spatial.depth.consistency import (
+    ConsistencyParams,
+    consistency_mask,
+    consistency_masks_torch,
+    select_neighbours,
+)
 from spatial.depth.masks import MaskParams, build_mask
 
 
@@ -177,6 +182,27 @@ def test_consistency_removes_injected_inconsistent_depth():
 
 
 @pytest.mark.light
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_consistency_on_torch_matches_numpy(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("no CUDA GPU")
+    K, T, depths = _wall_scene()
+    depths[2][20:40, 30:60] = 2.4
+    rng = np.random.default_rng(0)
+    depths[4] = depths[4] * rng.uniform(0.95, 1.05, depths[4].shape).astype(np.float32)
+    valid = [d > 0 for d in depths]
+    p = ConsistencyParams(k_neighbours=4, min_views=2, rel_thresh=0.03, min_baseline_m=0.01)
+    neigh = select_neighbours(T, p)
+    got = consistency_masks_torch(depths, valid, T, K, neigh, p, device)
+    for i in range(len(depths)):
+        want, wst = consistency_mask(i, depths, valid, T, K, neigh[i], p)
+        m, st = got[i]
+        assert (m != want).mean() < 1e-3, i  # equal up to last-bit rounding of a pixel index
+        assert abs(st["kept"] - wst["kept"]) <= max(2, wst["input"] // 1000), (i, st, wst)
+
+
+@pytest.mark.light
 def test_edge_mask_removes_flying_pixels_only_at_discontinuity():
     K = np.array([[80.0, 0, 47.5], [0, 80.0, 35.5], [0, 0, 1]])
     d = np.full((72, 96), 3.0, np.float32)
@@ -249,3 +275,41 @@ def test_tsdf_backends_agree_on_cpu():
         radii[b] = (r.mean(), r.std())
     for b, (m, s) in radii.items():
         assert abs(m - 0.5) < 0.005 and s < 0.005, (b, m, s)
+
+
+def _cam(roll_deg: float) -> np.ndarray:
+    """Level camera looking along world -Z (Y-up world), rolled about its optical axis."""
+    r = np.radians(roll_deg)
+    flip = np.diag([1.0, -1.0, -1.0])  # OpenCV camera: y down, z forward
+    roll = np.array([[np.cos(r), -np.sin(r), 0], [np.sin(r), np.cos(r), 0], [0, 0, 1]])
+    T = np.eye(4)
+    T[:3, :3] = flip @ roll
+    return T
+
+
+@pytest.mark.light
+@pytest.mark.parametrize("roll,want", [(0, 0), (90, -1), (-90, 1), (180, 2), (20, 0), (80, -1)])
+def test_upright_turn_follows_how_the_phone_was_held(roll, want):
+    from spatial.depth.sources import upright_turn
+
+    T = _cam(roll)
+    k = upright_turn(T, [0.0, -1.0, 0.0])
+    assert k == want
+    # A point above what the camera looks at must land in the top half once the photo is turned.
+    W, H, f = 64, 48, 40.0
+    above = np.array([0.0, 0.5, -2.0])  # world: 2 m ahead, 0.5 m up
+    Xc = T[:3, :3].T @ (above - T[:3, 3])
+    u, v = f * Xc[0] / Xc[2] + W / 2, f * Xc[1] / Xc[2] + H / 2
+    img = np.zeros((H, W))
+    img[int(v), int(u)] = 1
+    turned = np.rot90(img, k)
+    row = np.argwhere(turned == 1)[0][0]
+    assert row < turned.shape[0] / 2
+
+
+@pytest.mark.light
+def test_upright_turn_is_off_without_gravity_or_pose():
+    from spatial.depth.sources import upright_turn
+
+    assert upright_turn(None, [0, -1.0, 0]) == 0
+    assert upright_turn(np.eye(4), None) == 0

@@ -8,7 +8,9 @@ with the same gravity rotation Phase 2 used.
 from __future__ import annotations
 
 import json
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -29,10 +31,16 @@ from spatial.depth.align import (
     sample_bilinear,
     smooth_scales,
 )
-from spatial.depth.consistency import ConsistencyParams, consistency_mask, select_neighbours
+from spatial.depth.consistency import (
+    ConsistencyParams,
+    consistency_mask,
+    consistency_masks_torch,
+    select_neighbours,
+)
+from spatial.depth.joint_align import JointParams, field_images, joint_align
 from spatial.depth.masks import MaskParams, build_mask
 from spatial.depth.mvs import MVSParams, load_mvs_depths, run_openmvs_depth
-from spatial.depth.sources import MonoDepth, SensorDepth
+from spatial.depth.sources import MonoDepth, SensorDepth, upright_turn
 from spatial.fusion.clean import CleanParams, clean
 from spatial.fusion.tsdf import TSDF, TSDFParams
 from spatial.stage import record_stage
@@ -49,7 +57,9 @@ class Phase3Config:
     max_frames: int | None = None
     align: bool = True
     global_scale: bool = False
+    joint: bool = False  # mono, metric: solve all frames together (spatial.depth.joint_align)
     masks: bool = True
+    upright: bool = True  # mono: turn sideways (portrait) photos upright for the depth network
     consistency: bool = True
     pose_source: str = "refined"  # refined | gt (oracle only)
     mvs_conf_min: float = 0.5  # OpenMVS confidence cutoff (TUM: 0.5 -> AbsRel 0.070, 63 % kept)
@@ -58,6 +68,7 @@ class Phase3Config:
     # added to the poses used for fusion/consistency/alignment. None = off.
     pose_noise: tuple[float, float] | None = None
     align_p: AlignParams = field(default_factory=AlignParams)
+    joint_p: JointParams = field(default_factory=JointParams)
     mvs_p: MVSParams = field(default_factory=MVSParams)
     mask_p: MaskParams = field(default_factory=MaskParams)
     cons_p: ConsistencyParams = field(default_factory=ConsistencyParams)
@@ -124,6 +135,61 @@ def _sparse_observations(ws: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
             np.asarray(X, float).reshape(-1, 3),
         )
     return out
+
+
+AR_POINTS_FILE = "ar_points.npz"  # optional: device feature points per frame (prior world)
+
+
+def _device_observations(
+    ws: Path, poses: dict[str, np.ndarray], K: np.ndarray, size: tuple[int, int]
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """frame id -> (uv [N,2], X world [N,3]) from the phone's own sparse feature points, when the
+    workspace has them. Metric like the priors, so they anchor depth in rooms with few SIFT
+    matches. Only points seen around the frame's time are stored, so occlusion is not an issue."""
+    path = ws / AR_POINTS_FILE
+    if not path.exists():
+        return {}
+    align = json.loads((ws / "alignment.json").read_text())
+    R = np.asarray(align.get("R_world_prior", np.eye(3)))
+    out = {}
+    with np.load(path) as z:
+        for i in z.files:
+            if i not in poses:
+                continue
+            X = z[i].astype(float) @ R.T
+            T_cw = np.linalg.inv(poses[i])
+            c = X @ T_cw[:3, :3].T + T_cw[:3, 3]
+            front = c[:, 2] > 0.2
+            X, c = X[front], c[front]
+            uv = (c[:, :2] / c[:, 2:]) * [K[0, 0], K[1, 1]] + [K[0, 2], K[1, 2]]
+            ok = (uv >= 0).all(1) & (uv[:, 0] <= size[0] - 1) & (uv[:, 1] <= size[1] - 1)
+            out[i] = (uv[ok], X[ok])
+    return out
+
+
+def _merge_observations(*sources: dict) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for src in sources:
+        for i, (uv, X) in src.items():
+            a, b = out.get(i, (np.zeros((0, 2)), np.zeros((0, 3))))
+            out[i] = (np.concatenate([a, uv]), np.concatenate([b, X]))
+    return out
+
+
+def _joint_depths(preds, ids, obs, poses, K, size, D, p: JointParams) -> tuple[dict, dict]:
+    """Every frame's mono depth with its jointly solved scale field, at the fusion resolution."""
+    raw = [cv2.resize(preds[i], size, interpolation=cv2.INTER_AREA) for i in ids]
+    sparse = []
+    for i in ids:
+        uv, X = obs.get(i, (np.zeros((0, 2)), np.zeros((0, 3))))
+        T_cw = np.linalg.inv(poses[i])
+        sparse.append(((uv + 0.5) / D - 0.5, (X @ T_cw[:3, :3].T + T_cw[:3, 3])[:, 2]))
+    nodes, stats = joint_align(raw, [poses[i] for i in ids], K, sparse, p)
+    fields = field_images(nodes, size, p.grid)
+    out = {
+        i: (d * np.exp(f)).astype(np.float32) for i, d, f in zip(ids, raw, fields, strict=True)
+    }
+    return out, stats
 
 
 def select_frames(ids: list[str], max_frames: int | None) -> list[str]:
@@ -235,7 +301,14 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
                 rec.metrics["hybrid_filled_px"] = filled
         else:
             mono = MonoDepth(cfg.model, cfg.model_kind, cfg.device, cfg.input_size)
-            preds = dict(zip(ids, mono.predict([ws / by_id[i].image for i in ids]), strict=True))
+            turns = [
+                upright_turn(by_id[i].T_world_camera, pri.gravity_world) if cfg.upright else 0
+                for i in ids
+            ]
+            rec.metrics["upright_turned"] = sum(k != 0 for k in turns)
+            preds = dict(
+                zip(ids, mono.predict([ws / by_id[i].image for i in ids], turns), strict=True)
+            )
             info = mono.info()
             model_info = DepthModelInfo(
                 name=info["name"],
@@ -255,7 +328,10 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
             kind = info["kind"]
             fits = {}
             if cfg.align:
-                obs = _sparse_observations(ws)
+                obs = _merge_observations(
+                    _sparse_observations(ws),
+                    _device_observations(ws, poses, K0, (pri.width, pri.height)),
+                )
                 for i in ids:
                     uv, X = obs.get(i, (np.zeros((0, 2)), np.zeros((0, 3))))
                     T_cw = (
@@ -289,7 +365,14 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
                         source="mono", scale=1.0, shift=0.0, status="no_alignment"
                     )
             depth = {}
-            for i in ids:
+            if cfg.joint and cfg.align and kind == "metric":
+                depth, stats = _joint_depths(preds, ids, obs, poses, K, (W, H), D, cfg.joint_p)
+                rec.metrics["joint_align"] = stats
+                frames_al = {  # no frame is rejected: its neighbours fix its scale
+                    i: fa if fa.status == "ok" else fa.model_copy(update={"status": "no_alignment"})
+                    for i, fa in frames_al.items()
+                }
+            for i in ids if not depth else ():
                 fa = frames_al[i]
                 if cfg.align and fa.status != "ok":
                     depth[i] = np.zeros((H, W), np.float32)  # rejected frame: not fused
@@ -305,9 +388,11 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
 
         # ---- 3. masks + 4. consistency ---------------------------------------------------
         t2 = time.perf_counter()
+        workers = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1))  # numpy frees the GIL
         valid, mstats = {}, {}
-        for i in ids:
-            valid[i], mstats[i] = build_mask(depth[i], K, cfg.mask_p, enabled=cfg.masks)
+        built = workers.map(lambda i: build_mask(depth[i], K, cfg.mask_p, enabled=cfg.masks), ids)
+        for i, (m, st) in zip(ids, built, strict=True):
+            valid[i], mstats[i] = m, st
         t["masks_ms_per_frame"] = (time.perf_counter() - t2) * 1e3 / len(ids)
         t3 = time.perf_counter()
         cstats = {}
@@ -316,10 +401,18 @@ def run_phase3(ws: Path, out: Path, cfg: Phase3Config) -> dict:
             neigh = select_neighbours(T_list, cfg.cons_p)
             dl = [depth[i] for i in ids]
             vl = [valid[i] for i in ids]
+            if str(cfg.device).startswith("cuda"):  # the GPU does it; the CPU stays free
+                checked = consistency_masks_torch(dl, vl, T_list, K, neigh, cfg.cons_p, cfg.device)
+            else:
+                checked = workers.map(
+                    lambda k: consistency_mask(k, dl, vl, T_list, K, neigh[k], cfg.cons_p),
+                    range(len(ids)),
+                )
             newv = {}
-            for k, i in enumerate(ids):
-                newv[i], cstats[i] = consistency_mask(k, dl, vl, T_list, K, neigh[k], cfg.cons_p)
+            for i, (m, st) in zip(ids, checked, strict=True):
+                newv[i], cstats[i] = m, st
             valid = newv
+        workers.shutdown()
         t["consistency_ms_per_frame"] = (time.perf_counter() - t3) * 1e3 / len(ids)
 
         for i in ids:

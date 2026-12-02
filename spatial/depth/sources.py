@@ -57,6 +57,19 @@ class SensorDepth:
         return d
 
 
+def upright_turn(T_world_camera, gravity_world) -> int:
+    """np.rot90 k (+ = counter-clockwise) that turns an OpenCV-camera photo upright, from the
+    camera pose and the world's down direction; 0 when either is unknown. Phones store photos
+    in sensor orientation, so a portrait scan arrives sideways."""
+    if T_world_camera is None or gravity_world is None:
+        return 0
+    up = np.asarray(T_world_camera, float)[:3, :3].T @ -np.asarray(gravity_world, float)
+    right, img_up = up[0], -up[1]  # image "up" is -y in OpenCV
+    if abs(img_up) >= abs(right):
+        return 0 if img_up > 0 else 2
+    return 1 if right > 0 else -1
+
+
 class MonoDepth:
     """Depth-Anything-V2 via transformers. predict() returns float32 HxW at the image size:
     metres for kind=metric, relative inverse depth for kind=inverse_relative."""
@@ -99,26 +112,36 @@ class MonoDepth:
             "licence": self.licence,
         }
 
-    def _key(self, img_path: Path) -> str:
+    def _key(self, img_path: Path, turn: int = 0) -> str:
         h = hashlib.sha256(img_path.read_bytes()).hexdigest()
         tag = json.dumps([h, self.hf_id, self.revision, self.input_size, self.fp16])
+        if turn % 4:
+            tag += f"|rot90={turn % 4}"
         return hashlib.sha256(tag.encode()).hexdigest()[:32]
 
-    def predict(self, paths: list[Path]) -> list[np.ndarray]:
+    def predict(self, paths: list[Path], turns: list[int] | None = None) -> list[np.ndarray]:
+        """[turns]: per image np.rot90 k applied before the network (see [upright_turn]); the
+        depth is turned back, so the output always matches the stored image."""
         import time
 
         torch = self._torch
+        turns = turns or [0] * len(paths)
         out: list[np.ndarray | None] = [None] * len(paths)
         todo = []
         for i, p in enumerate(paths):
-            c = self.cache_dir / f"{self._key(p)}.npy" if self.cache_dir else None
+            c = self.cache_dir / f"{self._key(p, turns[i])}.npy" if self.cache_dir else None
             if c is not None and c.exists():
                 out[i] = np.load(c)
             else:
                 todo.append(i)
         for s in range(0, len(todo), self.batch):
             idx = todo[s : s + self.batch]
-            imgs = [cv2.cvtColor(cv2.imread(str(paths[i])), cv2.COLOR_BGR2RGB) for i in idx]
+            imgs = [
+                np.ascontiguousarray(
+                    np.rot90(cv2.cvtColor(cv2.imread(str(paths[i])), cv2.COLOR_BGR2RGB), turns[i])
+                )
+                for i in idx
+            ]
             t0 = time.perf_counter()
             inp = self.proc(images=imgs, return_tensors="pt").to(self.device)
             if self.fp16:
@@ -133,8 +156,9 @@ class MonoDepth:
             self.timings_ms.append((time.perf_counter() - t0) * 1e3 / len(idx))
             for i, r in zip(idx, pp, strict=True):
                 d = r["predicted_depth"].float().cpu().numpy().astype(np.float32)
+                d = np.ascontiguousarray(np.rot90(d, -turns[i]))
                 out[i] = d
                 if self.cache_dir is not None:
                     self.cache_dir.mkdir(parents=True, exist_ok=True)
-                    np.save(self.cache_dir / f"{self._key(paths[i])}.npy", d)
+                    np.save(self.cache_dir / f"{self._key(paths[i], turns[i])}.npy", d)
         return out  # type: ignore[return-value]

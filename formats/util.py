@@ -61,23 +61,29 @@ def versions() -> dict[str, str]:
 
 
 class PeakRam:
-    """Samples RSS of this process + children every `dt` seconds."""
+    """Samples RSS of this process + children every `dt` seconds. Listing children walks every
+    process of the machine (slow on Windows, with the GIL held), so it is done rarely."""
 
-    def __init__(self, dt: float = 0.05):
+    CHILDREN_EVERY_S = 2.0
+
+    def __init__(self, dt: float = 0.1):
         self.dt, self.peak, self._stop = dt, 0, threading.Event()
         self._proc = psutil.Process()
         self._t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
+        children, listed = [], -self.CHILDREN_EVERY_S
         while not self._stop.is_set():
+            rss = 0
             try:
-                rss = self._proc.memory_info().rss + sum(
-                    c.memory_info().rss for c in self._proc.children(recursive=True)
-                )
+                if time.monotonic() - listed >= self.CHILDREN_EVERY_S:
+                    children, listed = self._proc.children(recursive=True), time.monotonic()
+                rss = self._proc.memory_info().rss
+                rss += sum(c.memory_info().rss for c in children if c.is_running())
             except psutil.Error:
-                rss = 0
+                pass  # a child ended between two calls; the next sample is complete again
             self.peak = max(self.peak, rss)
-            time.sleep(self.dt)
+            self._stop.wait(self.dt)
 
     def __enter__(self):
         self._t.start()
