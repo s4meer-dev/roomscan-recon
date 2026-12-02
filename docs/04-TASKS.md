@@ -16,6 +16,11 @@
 |---|---|---|---|---|---|
 | T-001 | Adopt project docs template (charter draft, 01-05, ADR/amendment/CR/handoff folders, fact map, CLAUDE.md, PLAN banner) | P0 | main session | 2026-11-17 | brief `docs-template-adopt`; slash commands are its main-session step |
 | T-003 | Windows backslash manifest keys: keys built with `str(p.relative_to(...))` contain `\` on Windows. Write sites: `spatial/stage.py`, `spatial/spatial_map.py`, `recon/package.py`, `recon/dense.py`, `eval/bundles.py`. Comparing validators: `formats/scanbundle.py`, `formats/spatial_map.py`, `formats/reconstruction.py` | P6, P10, P11 | main session | 2026-11-18 | brief `posix-manifest-keys`; owner away, planner settled questions; coordinator count: 9 sites / 11 failing light tests; recount when fixing |
+| T-028 | CaptureKit bundle 1.x adapter (`server/capturekit.py`, `server/convert.py`) | P11 | main session | 2026-12-01 | ADR 003, CR-001 |
+| T-029 | App server: pairing, tus, jobs, results (`server/`, docs/SERVER.md) | P11 | main session | 2026-12-01 | ADR 003, CR-001 |
+| T-030 | Joint mono depth alignment and device-pose fallback | P3 | main session | 2026-12-01 | ADR 003 evidence; needs a walked phone scan |
+| T-031 | Scan video: frames from `video/video.mp4` by camera motion (`server/video.py`) | P11 | main session | 2026-12-02 | CaptureKit ADR 0040; real 50 s recording -> 58 frames, 108k points |
+| T-032 | Portrait phone scans: time-aware E_POSE_JUMP, upright turn before mono depth, GPU consistency, low-priority jobs | P3, P11 | main session | 2026-12-02 | measured on 2 real scans: 6-7x more fused points; room measurements unreliable when desks hide the floor |
 
 ## TODO (priority order, top = next)
 | ID | Task | Phase | Owner | Depends on | Notes |
