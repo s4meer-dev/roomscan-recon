@@ -26,7 +26,8 @@ REQUIRED_PACKAGES = [
 
 def check_python() -> bool:
     ok = sys.version_info >= REQUIRED_PYTHON
-    print(f"Python: {sys.version.split()[0]} (need >= {'.'.join(map(str, REQUIRED_PYTHON))}) {'OK' if ok else 'FAIL'}")
+    need = ".".join(map(str, REQUIRED_PYTHON))
+    print(f"Python: {sys.version.split()[0]} (need >= {need}) {'OK' if ok else 'FAIL'}")
     return ok
 
 

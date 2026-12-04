@@ -36,7 +36,8 @@ def run(
     )
     if not spatial_map.exists():
         raise typer.BadParameter(f"spatial_map directory does not exist: {spatial_map}")
-    if not (spatial_map / "cameras.json").exists() and not (spatial_map / "cameras" / "cameras.json").exists():
+    cams = [spatial_map / "cameras.json", spatial_map / "cameras" / "cameras.json"]
+    if not any(p.exists() for p in cams):
         raise typer.BadParameter(f"spatial_map is missing cameras.json: {spatial_map}")
     if resolution_level < 0:
         raise typer.BadParameter(f"--resolution-level must be >= 0, got {resolution_level}")

@@ -187,7 +187,9 @@ def phase3(
     if device not in ("cpu", "cuda"):
         raise typer.BadParameter(f"--device must be cpu|cuda, got {device!r}")
     if depth_source not in ("sensor", "mvs", "mono", "auto"):
-        raise typer.BadParameter(f"--depth-source must be sensor|mvs|mono|auto, got {depth_source!r}")
+        raise typer.BadParameter(
+            f"--depth-source must be sensor|mvs|mono|auto, got {depth_source!r}"
+        )
     if model not in ("small", "base", "large"):
         raise typer.BadParameter(f"--model must be small|base|large, got {model!r}")
     if model_kind not in ("metric", "relative"):
