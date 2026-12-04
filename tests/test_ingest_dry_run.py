@@ -86,4 +86,8 @@ def test_dry_run_gt_noisy_needs_gravity(tmp_path, monkeypatch):
 
 
 def test_help_lists_dry_run():
-    assert "--dry-run" in CliRunner().invoke(app, ["ingest", "--help"]).output
+    import re
+
+    out = CliRunner().invoke(app, ["ingest", "--help"]).output
+    # Rich colours the help on CI terminals; the escape codes split the option name.
+    assert "--dry-run" in re.sub(r"\x1b\[[0-9;]*m", "", out)

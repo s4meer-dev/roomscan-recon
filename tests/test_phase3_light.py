@@ -81,7 +81,12 @@ def test_alignment_default_is_ransac_and_unchanged(kind):
     z, p = _align_data(kind, True)
     a = fit_scale(z, p, kind, AlignParams())
     b = fit_scale(z, p, kind, AlignParams(method="ransac"))
-    assert a == b == GOLDEN_RANSAC[kind]
+    assert a == b  # the default IS ransac: identical on the same machine
+    # Golden values were recorded on one machine; other BLAS/CPU builds differ in the last bits.
+    gold = GOLDEN_RANSAC[kind]
+    assert a.keys() == gold.keys()
+    for k, v in gold.items():
+        assert a[k] == (pytest.approx(v, rel=1e-9) if isinstance(v, float) else v), k
 
 
 @pytest.mark.light
