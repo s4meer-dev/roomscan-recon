@@ -21,6 +21,7 @@
 | T-030 | Joint mono depth alignment and device-pose fallback | P3 | main session | 2026-12-01 | ADR 003 evidence; needs a walked phone scan |
 | T-031 | Scan video: frames from `video/video.mp4` by camera motion (`server/video.py`) | P11 | main session | 2026-12-02 | CaptureKit ADR 0040; real 50 s recording -> 58 frames, 108k points |
 | T-032 | Portrait phone scans: time-aware E_POSE_JUMP, upright turn before mono depth, GPU consistency, low-priority jobs | P3, P11 | main session | 2026-12-02 | measured on 2 real scans: 6-7x more fused points; room measurements unreliable when desks hide the floor |
+| T-033 | Frame sets from any phone video (pose-free SfM, `server/frames_job.py`) + live dashboard (`server/web/`) | P11 | main session | 2026-12-03 | ADR 004, docs/FRAMES.md; real video: 64/64 placed, focal within 0.5 % of ARCore |
 
 ## TODO (priority order, top = next)
 | ID | Task | Phase | Owner | Depends on | Notes |

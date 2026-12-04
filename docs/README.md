@@ -14,7 +14,7 @@ If two files disagree, the owning file wins and the other one is a bug (add a TO
 | Pinned versions | `pyproject.toml` (constraints), `uv.lock` (resolved) | coder, in a brief with an ADR step |
 | Licences (models, tools, datasets) | [MODELS.md](MODELS.md) | coder, in the brief that adds the model/tool |
 | Module layout and boundaries | [02-ARCHITECTURE.md](02-ARCHITECTURE.md); rule text [INTERFACES.md §9](INTERFACES.md), enforced by `tests/test_module_boundaries.py` | main session in `/end-session`; boundary changes in the brief that changes them |
-| On-disk formats, conventions, CLI flags | [INTERFACES.md](INTERFACES.md), [SCAN_BUNDLE.md](SCAN_BUNDLE.md), models in `formats/`, schemas in `spec/` | coder, same commit as the format change |
+| On-disk formats, conventions, CLI flags | [INTERFACES.md](INTERFACES.md), [SCAN_BUNDLE.md](SCAN_BUNDLE.md), [FRAMES.md](FRAMES.md), models in `formats/`, schemas in `spec/` | coder, same commit as the format change |
 | Phase list, current phase | [03-PHASES.md](03-PHASES.md) | owner |
 | Phase status and evidence | [PROGRESS.md](../PROGRESS.md) | main session in `/end-session` |
 | Acceptance thresholds (PROPOSED) | [HANDOFF.md §5](../HANDOFF.md) | owner; change only with a written reason in the phase report |

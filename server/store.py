@@ -5,7 +5,8 @@
 <home>/scans/<id>/out/        products the app downloads (server.products)
 <home>/uploads/<uid>/         resumable uploads in flight (info.json + data)
 
-States: queued -> processing -> done | failed. A restart queues interrupted scans again."""
+States: queued -> processing -> done | failed. A restart queues interrupted scans again.
+Kinds: "scan" (CaptureKit room scan) or "video" (frame set picked on the phone, docs/FRAMES.md)."""
 
 from __future__ import annotations
 
@@ -45,7 +46,18 @@ PRODUCTS = {
     "plan.svg": "image/svg+xml",
     "plan.dxf": "application/dxf",
     "summary.json": "application/json",
+    "model.ply": "application/octet-stream",
+    "cameras.json": "application/json",
+    "preview.png": "image/png",
 }
+# Where a job's input pictures are, per kind (first existing folder wins).
+INPUT_FRAMES = {"video": ("frames/frames",), "scan": ("bundle/video_frames", "bundle/keyframes")}
+THUMB_SIZES = (160, 360, 960)
+MAX_PICTURE_SIDE = 8192
+# Upload kinds: a capture (scan or frame set, processed) or the original video of an existing job
+# (kept beside it for the dashboard and downloads, never processed).
+ATTACHMENTS = {"source_video": "source.mp4"}
+MAX_LOG_CHUNK = 64 << 10
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -156,9 +168,14 @@ class Store:
 
     def _public(self, doc: dict) -> dict:
         out = copy.deepcopy(doc)
+        out.setdefault("kind", "scan")
         d = self.scan_dir(doc["id"])
+        p = {} if doc["state"] == "queued" else (read_json(d / "progress.json") or {})
+        out["stages"] = p.get("stages", [])
+        for key, name in (("video_size", "source.mp4"), ("input_size", "upload.zip")):
+            f = d / name
+            out[key] = f.stat().st_size if f.is_file() else None
         if doc["state"] == "processing":
-            p = read_json(d / "progress.json") or {}
             out["progress"], out["label"] = p.get("progress", 0.0), p.get("label", "Starting")
         elif doc["state"] == "queued":
             out["progress"], out["label"] = 0.0, "Waiting to start"
@@ -190,6 +207,108 @@ class Store:
         if self.get(sid)["state"] != "done" or not p.is_file():
             raise StoreError(404, f"{name} is not available")
         return p
+
+    # --- what the dashboard shows of a job ---------------------------------------------------
+    def frames(self, sid: str) -> list[str]:
+        """File names of the job's input pictures (empty until it was unpacked)."""
+        kind = self.get(sid)["kind"]
+        d = self.scan_dir(sid)
+        for rel in INPUT_FRAMES.get(kind, ()):
+            files = sorted(f.name for f in (d / rel).glob("*.jpg"))
+            if files:
+                return files
+        return []
+
+    def thumbnail(self, sid: str, index: int, size: int) -> Path:
+        """A JPEG of input picture `index`, at most `size` px long (cached in thumbs/). The header
+        is checked before decoding: an upload may hold pictures nothing has verified yet."""
+        import cv2
+        from PIL import Image
+
+        if size not in THUMB_SIZES:
+            raise StoreError(400, f"size must be one of {THUMB_SIZES}")
+        names = self.frames(sid)
+        if not 0 <= index < len(names):
+            raise StoreError(404, "no such frame")
+        d = self.scan_dir(sid)
+        kind = self.get(sid)["kind"]
+        src = next(
+            (
+                d / rel / names[index]
+                for rel in INPUT_FRAMES[kind]
+                if (d / rel / names[index]).is_file()
+            ),
+            None,
+        )
+        if src is None:
+            raise StoreError(404, "no such frame")
+        out = d / "thumbs" / f"{size}_{index:06d}.jpg"
+        if not out.is_file():
+            try:
+                with Image.open(src) as im:
+                    w, h = im.size
+            except OSError:
+                raise StoreError(404, "the picture cannot be read") from None
+            if max(w, h) > MAX_PICTURE_SIDE:
+                raise StoreError(422, "the picture is too large to show")
+            img = cv2.imread(str(src))
+            if img is None:
+                raise StoreError(404, "the picture cannot be read")
+            h, w = img.shape[:2]
+            s = min(1.0, size / max(h, w))
+            if s < 1:
+                img = cv2.resize(img, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+            out.parent.mkdir(exist_ok=True)
+            tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex[:8]}.tmp.jpg")
+            cv2.imwrite(str(tmp), img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+            os.replace(tmp, out)
+        return out
+
+    def log_text(self, sid: str, offset: int) -> dict:
+        """Up to MAX_LOG_CHUNK bytes of job.log from `offset` (negative: from the end)."""
+        f = self.scan_dir(sid) / "job.log"
+        self.get(sid)
+        size = f.stat().st_size if f.is_file() else 0
+        reset = offset > size  # the job ran again: job.log was started anew, read from the top
+        start = max(0, size + offset) if offset < 0 else (0 if reset else offset)
+        if size - start > MAX_LOG_CHUNK:
+            start = size - MAX_LOG_CHUNK
+        data = b""
+        if size > start:
+            with f.open("rb") as fh:
+                fh.seek(start)
+                data = fh.read(size - start)
+        text = data.decode("utf-8", "replace")
+        return {"offset": start + len(data), "size": size, "reset": reset, "text": text}
+
+    def _attach(self, d: Path, info: dict, digest: str) -> dict:
+        """An attachment (the job's original video): checked, then kept in the job's folder."""
+        sid = info["scan_id"]
+        if digest != info["sha256"]:
+            shutil.rmtree(d, ignore_errors=True)
+            raise StoreError(460, "the upload was damaged; send it again")
+        name = ATTACHMENTS[info["kind"]]
+        with self._lock:
+            if sid not in self._scans:
+                shutil.rmtree(d, ignore_errors=True)
+                raise StoreError(422, "the job was deleted")
+            os.replace(d / "data", self.scan_dir(sid) / name)
+            write_json(d / "info.json", info | {"complete": True})
+            self._update(sid, video_sha256=info["sha256"])
+            return self.get(sid)
+
+    def attachment(self, sid: str, what: str) -> Path:
+        """The job's original video ("video") or what the phone sent ("input")."""
+        d = self.scan_dir(sid)
+        self.get(sid)
+        p = d / ("source.mp4" if what == "video" else "upload.zip")
+        if not p.is_file():
+            raise StoreError(404, "not on this computer")
+        return p
+
+    def queue_length(self) -> int:
+        with self._lock:
+            return sum(d["state"] == "queued" for d in self._scans.values())
 
     def _update(self, sid: str, **fields) -> None:
         with self._lock:
@@ -243,9 +362,16 @@ class Store:
     # --- resumable uploads -----------------------------------------------------------------
     def create_upload(self, length: int, meta: dict[str, str]) -> str:
         sid, digest = meta.get("bundle_id", ""), meta.get("sha256", "").lower()
+        kind = meta.get("kind", "") or "capture"
         self.scan_dir(sid)
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise StoreError(400, "sha256 metadata is required")
+        if kind != "capture" and kind not in ATTACHMENTS:
+            raise StoreError(400, "unknown upload kind")
+        if kind in ATTACHMENTS:
+            with self._lock:
+                if sid not in self._scans:
+                    raise StoreError(422, "the video belongs to a job this computer does not have")
         self._drop_stale_uploads()
         count, missing = self._reserved()
         if count >= MAX_OPEN_UPLOADS:
@@ -262,6 +388,7 @@ class Store:
             "sha256": digest,
             "name": meta.get("name", "")[:120],
             "device": meta.get("device", "")[:120],
+            "kind": kind,
         }
         write_json(d / "info.json", info)
         if length == 0:
@@ -301,6 +428,11 @@ class Store:
         with data.open("rb") as f:
             while chunk := f.read(1 << 20):
                 h.update(chunk)
+        from server.frameset import is_frame_set
+
+        if info.get("kind", "capture") in ATTACHMENTS:
+            return self._attach(d, info, h.hexdigest())
+
         if h.hexdigest() != info["sha256"]:
             shutil.rmtree(d, ignore_errors=True)
             raise StoreError(460, "the upload was damaged; send it again")  # tus checksum mismatch
@@ -314,6 +446,7 @@ class Store:
                 os.replace(data, sd / "upload.zip")
                 self._scans[sid] = {
                     "id": sid,
+                    "kind": "video" if is_frame_set(sd / "upload.zip") else "scan",
                     "name": info["name"],
                     "device": info["device"],
                     "size": info["length"],
@@ -344,6 +477,7 @@ class Store:
                 return
             d = self.scan_dir(sid)
             (d / "progress.json").unlink(missing_ok=True)
+            shutil.rmtree(d / "thumbs", ignore_errors=True)
             self._update(sid, state="processing", error=None, started=_now())
         with (d / "job.log").open("wb") as out:
             proc = subprocess.Popen(  # noqa: S603 - fixed argv, never a shell

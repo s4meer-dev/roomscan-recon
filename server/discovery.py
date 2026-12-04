@@ -14,11 +14,19 @@ QUESTION = b"ROOMSCAN?1"
 DEFAULT_PORT = 8788
 
 
+def lan_ip() -> str | None:
+    """This computer's address on the local network (no packet is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # only picks the interface
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
 class Responder:
     def __init__(self, name: str, http_port: int, port: int = DEFAULT_PORT, host: str = "0.0.0.0"):
-        self._answer = json.dumps(
-            {"service": "roomscan", "name": name, "port": http_port}
-        ).encode()
+        self._answer = json.dumps({"service": "roomscan", "name": name, "port": http_port}).encode()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.bind((host, port))
         self._sock.settimeout(1.0)
@@ -47,4 +55,4 @@ class Responder:
                 log.debug("discovery: %s", e)  # e.g. Windows reports an ICMP reset from a client
 
 
-__all__ = ["DEFAULT_PORT", "QUESTION", "Responder"]
+__all__ = ["DEFAULT_PORT", "QUESTION", "Responder", "lan_ip"]

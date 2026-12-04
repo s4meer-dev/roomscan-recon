@@ -2,6 +2,9 @@
 stuck GPU never takes the server down. Progress goes to progress.json (written atomically); the
 exit code says whether it worked.
 
+Two kinds of upload: a CaptureKit room scan (device poses, metric, floor plan) and a frame set
+picked from any video on the phone (docs/FRAMES.md; server.frames_job).
+
 Scan folder: upload.zip -> bundle/ (CaptureKit) -> scanbundle/ (v0.1) -> run/ -> out/"""
 
 from __future__ import annotations
@@ -12,13 +15,13 @@ import logging
 import os
 import shutil
 import sys
-import time
 import traceback
-from dataclasses import dataclass
 from pathlib import Path
 
+from server import frames_job, frameset
 from server.archive import ArchiveError, extract
 from server.capturekit import CaptureKitError
+from server.progress import Progress, Stage
 
 log = logging.getLogger("roomscan.job")
 
@@ -46,47 +49,17 @@ MONO_PLANES = {
 }
 
 
-@dataclass(frozen=True)
-class Stage:
-    key: str
-    label: str
-    end: float  # overall fraction done when the stage ends
-
-
 UNPACK = Stage("unpack", "Checking the scan", 0.05)
 CONVERT = Stage("convert", "Preparing photos", 0.10)
 POSES = Stage("poses", "Refining camera positions", 0.45)
 DEPTH = Stage("depth", "Building 3D geometry", 0.80)
 ROOM = Stage("room", "Finding walls and floor", 0.88)
 PRODUCTS = Stage("products", "Making the 3D model", 1.0)
+PLAN = [UNPACK, CONVERT, POSES, DEPTH, ROOM, PRODUCTS]
 
 
 class UserError(RuntimeError):
     """A failure the user can act on; the message is shown in the app as is."""
-
-
-class Progress:
-    """Writes progress.json; `stage()` marks one pipeline stage."""
-
-    def __init__(self, path: Path):
-        self.path, self.done = path, 0.0
-
-    def write(self, **doc) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc), encoding="utf-8")
-        for attempt in range(5):  # Windows: a reader may hold the file for a moment
-            try:
-                os.replace(tmp, self.path)
-                return
-            except PermissionError:
-                time.sleep(0.02 * (attempt + 1))
-
-    def start(self, stage: Stage) -> None:
-        log.info("stage %s", stage.key)
-        self.write(stage=stage.key, label=stage.label, progress=round(self.done, 3))
-
-    def finish(self, stage: Stage) -> None:
-        self.done = stage.end
 
 
 def _device() -> str:
@@ -165,7 +138,7 @@ def _convert(ck, scan: Path, run_dir: Path) -> Path:
     return ws
 
 
-def _depth(ws: Path, run_dir: Path, device: str) -> None:
+def _depth(ws: Path, run_dir: Path, device: str) -> dict:
     from formats.models import Priors
     from spatial.depth.consistency import ConsistencyParams
     from spatial.fusion.tsdf import TSDFParams
@@ -186,6 +159,7 @@ def _depth(ws: Path, run_dir: Path, device: str) -> None:
             "Not enough 3D detail could be recovered. Scan again with more light, moving "
             "sideways instead of only turning on the spot."
         )
+    return metrics
 
 
 def _room(ws: Path, run_dir: Path) -> Path:
@@ -211,6 +185,7 @@ def run(scan: Path, progress: Progress) -> dict:
 
     progress.start(UNPACK)
     ck = _unpack(scan, bundle)
+    progress.metric(photos=len(ck.keyframes), source=ck.source, skipped=len(ck.skipped))
     progress.finish(UNPACK)
 
     progress.start(CONVERT)
@@ -219,10 +194,17 @@ def run(scan: Path, progress: Progress) -> dict:
 
     progress.start(POSES)
     poses = _poses(ws, run_dir)
+    progress.metric(
+        method=poses.get("method", "sfm"),
+        registered=poses.get("registered"),
+        frames=poses.get("n_frames"),
+        reprojection_px=round(poses["mean_reproj_px"], 3) if "mean_reproj_px" in poses else None,
+    )
     progress.finish(POSES)
 
     progress.start(DEPTH)
-    _depth(ws, run_dir, device)
+    m = _depth(ws, run_dir, device)
+    progress.metric(frames_fused=m.get("n_frames"), points=m.get("n_points"), device=device)
     progress.finish(DEPTH)
 
     progress.start(ROOM)
@@ -235,7 +217,9 @@ def run(scan: Path, progress: Progress) -> dict:
         "device": device,
         "photos_skipped": len(ck.skipped),
     }
+    summary["kind"], summary["metric"] = "scan", True
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    progress.metric(points=summary["points"], triangles=summary["triangles"])
     progress.finish(PRODUCTS)
     return summary
 
@@ -245,20 +229,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("scan", type=Path)
     scan = ap.parse_args(argv).scan
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    progress = Progress(scan / "progress.json")
+    video = frameset.is_frame_set(scan / "upload.zip")
+    progress = Progress(scan / "progress.json", frames_job.PLAN if video else PLAN)
+    progress.write(stage="starting", label="Starting", progress=0.0)
     _limit_load()
     try:
-        run(scan, progress)
-    except (UserError, CaptureKitError) as e:
+        summary = frames_job.run(scan, progress) if video else run(scan, progress)
+    except (UserError, frames_job.UserError, CaptureKitError) as e:
         log.error("%s", e)
-        progress.write(stage="failed", error=str(e), progress=progress.done)
+        progress.fail(str(e))
         return 2
     except Exception as e:  # noqa: BLE001 - last resort: say something useful, keep the trace
         traceback.print_exc()
-        msg = f"Processing stopped unexpectedly ({type(e).__name__}). Try again."
-        progress.write(stage="failed", error=msg, progress=progress.done)
+        progress.fail(f"Processing stopped unexpectedly ({type(e).__name__}). Try again.")
         return 1
-    progress.write(stage="done", label="Done", progress=1.0)
+    log.info("done: %d points, %d triangles", summary["points"], summary["triangles"])
+    progress.complete()
     return 0
 
 

@@ -1,4 +1,5 @@
-"""HTTP application. Contract: docs/SERVER_API.md (the phone app is the other side of it)."""
+"""HTTP application. Contract: docs/SERVER.md (the phone app is the other side of it); the
+dashboard (web/, this computer only) uses the same API plus /api/v1/local and /api/v1/system."""
 
 from __future__ import annotations
 
@@ -10,14 +11,15 @@ import platform
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from server import API_VERSION, __version__
+from server import API_VERSION, __version__, system
 from server.auth import Auth, TooManyTries
+from server.discovery import lan_ip
 from server.store import PRODUCTS, Store, StoreError
 
 log = logging.getLogger("roomscan.app")
@@ -27,8 +29,17 @@ MAX_UPLOAD = 4 << 30
 LOOPBACK = {"127.0.0.1", "::1"}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 TUS_HEADERS = {"Tus-Resumable": TUS, "Cache-Control": "no-store"}
-CSP = "default-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
 WEB = Path(__file__).parent / "web"
+STATIC = {
+    "app.js": "text/javascript",
+    "viewer.js": "text/javascript",
+    "app.css": "text/css",
+    "icon.svg": "image/svg+xml",
+}
 
 
 class PairRequest(BaseModel):
@@ -110,7 +121,17 @@ async def _receive(store: Store, uid: str, request: Request, offset: int, length
     return offset
 
 
-def create_app(home: Path, *, name: str | None = None, store: Store | None = None) -> FastAPI:
+def create_app(
+    home: Path,
+    *,
+    name: str | None = None,
+    store: Store | None = None,
+    port: int = 8787,
+    dashboard_port: int | None = None,
+) -> FastAPI:
+    """`dashboard_port`: the loopback-only port of the dashboard. Tokenless access (the dashboard)
+    is allowed only there, because a phone on `adb reverse` also arrives from loopback, on `port`.
+    None (tests, single-port use) accepts any port."""
     store = store or Store(home)
     receivers = Receivers()
     auth = Auth(home / "devices.json")
@@ -149,12 +170,18 @@ def create_app(home: Path, *, name: str | None = None, store: Store | None = Non
 
     def require_token(request: Request) -> None:
         scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
-        if scheme.lower() != "bearer" or not auth.valid(token.strip()):
+        client = request.client.host if request.client else ""
+        via = "usb" if client in LOOPBACK else "wifi"  # adb reverse arrives on loopback
+        if scheme.lower() != "bearer" or not auth.valid(token.strip(), via):
             raise HTTPException(401, "Pair this phone with the computer first.")
+
+    def is_dashboard(request: Request) -> bool:
+        server = request.scope.get("server") or (None, None)
+        return _is_local(request) and dashboard_port in (None, server[1])
 
     def require_token_or_local(request: Request) -> None:
         # A client that presents a token is the phone (maybe over USB): its token must be right.
-        if "authorization" in request.headers or not _is_local(request):
+        if "authorization" in request.headers or not is_dashboard(request):
             require_token(request)
 
     private = [Depends(require_token)]
@@ -201,7 +228,7 @@ def create_app(home: Path, *, name: str | None = None, store: Store | None = Non
     def retry(sid: str):
         return store.retry(sid)
 
-    @app.delete("/api/v1/scans/{sid}", dependencies=private)
+    @app.delete("/api/v1/scans/{sid}", dependencies=viewable)
     def delete(sid: str):
         store.delete(sid)
         return {"ok": True}
@@ -209,6 +236,35 @@ def create_app(home: Path, *, name: str | None = None, store: Store | None = Non
     @app.get("/api/v1/scans/{sid}/files/{name}", dependencies=viewable)
     def product(sid: str, name: str):
         return FileResponse(store.product(sid, name), media_type=PRODUCTS[name], filename=name)
+
+    @app.get("/api/v1/scans/{sid}/video", dependencies=viewable)
+    def source_video(sid: str):
+        """The original video (seekable: the dashboard plays it)."""
+        return FileResponse(
+            store.attachment(sid, "video"), media_type="video/mp4", filename=f"{sid}.mp4"
+        )
+
+    @app.get("/api/v1/scans/{sid}/input", dependencies=viewable)
+    def source_input(sid: str):
+        """Exactly what the phone sent: the frame set or scan, as one zip."""
+        doc = store.get(sid)
+        name = f"{sid}_{'frames' if doc['kind'] == 'video' else 'scan'}.zip"
+        return FileResponse(
+            store.attachment(sid, "input"), media_type="application/zip", filename=name
+        )
+
+    @app.get("/api/v1/scans/{sid}/frames", dependencies=viewable)
+    def frames(sid: str):
+        return {"frames": store.frames(sid)}
+
+    @app.get("/api/v1/scans/{sid}/frames/{index}", dependencies=viewable)
+    def frame(sid: str, index: int, size: int = Query(360)):
+        path = store.thumbnail(sid, index, size)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=600"})
+
+    @app.get("/api/v1/scans/{sid}/log", dependencies=viewable)
+    def job_log(sid: str, offset: int = Query(-16384)):
+        return store.log_text(sid, offset)
 
     # --- tus 1.0.0 (creation + core): one zip per scan ----------------------------------------
     @app.options("/files")
@@ -263,20 +319,42 @@ def create_app(home: Path, *, name: str | None = None, store: Store | None = Non
         return Response(status_code=204, headers=TUS_HEADERS | {"Upload-Offset": str(offset)})
 
     # --- dashboard (this computer only) --------------------------------------------------------
+    def local_only(request: Request) -> None:
+        if not is_dashboard(request):
+            raise HTTPException(403, "Open this page on the computer itself.")
+
+    local_deps = [Depends(local_only)]
+
     @app.get("/", response_class=HTMLResponse)
     def dashboard(request: Request):
-        if not _is_local(request):
-            raise HTTPException(403, "Open this page on the computer itself.")
+        if _is_local(request) and not is_dashboard(request):  # old bookmark on the phone port
+            return RedirectResponse(f"http://localhost:{dashboard_port}/", status_code=307)
+        local_only(request)
         return HTMLResponse(
             (WEB / "index.html").read_text(encoding="utf-8"),
-            headers={"Content-Security-Policy": CSP},
+            headers={"Content-Security-Policy": CSP, "Cache-Control": "no-store"},
         )
 
-    @app.get("/api/v1/local")
-    def local(request: Request):
-        if not _is_local(request):
-            raise HTTPException(403, "Only on this computer.")
-        return info | {"code": auth.code, "devices": auth.devices()}
+    @app.get("/static/{name}", dependencies=local_deps)
+    def static(name: str):
+        if name not in STATIC:
+            raise HTTPException(404, "no such file")
+        return FileResponse(
+            WEB / name, media_type=STATIC[name], headers={"Cache-Control": "no-cache"}
+        )
+
+    @app.get("/api/v1/local", dependencies=local_deps)
+    def local():
+        return info | {
+            "code": auth.code,
+            "devices": auth.devices(),
+            "address": f"{lan_ip() or 'this-computer'}:{port}",
+            "home": str(home),
+        }
+
+    @app.get("/api/v1/system", dependencies=local_deps)
+    def system_info():
+        return system.snapshot(home) | {"queued": store.queue_length()}
 
     return app
 

@@ -46,6 +46,7 @@ class Auth:
         self._code = _new_code()
         self._code_at = time.monotonic()
         self._tries: dict[str, deque[float]] = {}
+        self._seen: dict[str, tuple[float, str]] = {}  # token hash -> (monotonic, "usb"|"wifi")
 
     @property
     def code(self) -> str:
@@ -54,8 +55,21 @@ class Auth:
             return self._code
 
     def devices(self) -> list[dict]:
+        """Paired phones; `seen_s_ago` and `via` once the phone has called since the start."""
+        now = time.monotonic()
         with self._lock:
-            return [{"name": d["name"], "paired": d["paired"]} for d in self._devices]
+            out = []
+            for d in self._devices:
+                seen = self._seen.get(d["token"])
+                out.append(
+                    {
+                        "name": d["name"],
+                        "paired": d["paired"],
+                        "seen_s_ago": round(now - seen[0], 1) if seen else None,
+                        "via": seen[1] if seen else None,
+                    }
+                )
+            return out
 
     def pair(self, code: str, device: str, client: str) -> str | None:
         """A new token, or None for a wrong code."""
@@ -71,10 +85,14 @@ class Auth:
         with self._lock:
             return self._issue(device)
 
-    def valid(self, token: str) -> bool:
+    def valid(self, token: str, via: str | None = None) -> bool:
+        """Whether the token belongs to a paired phone; `via` records how it is connected."""
         h = _hash(token)
         with self._lock:
-            return any(hmac.compare_digest(d["token"], h) for d in self._devices)
+            ok = any(hmac.compare_digest(d["token"], h) for d in self._devices)
+            if ok and via:
+                self._seen[h] = (time.monotonic(), via)
+            return ok
 
     def _issue(self, device: str) -> str:
         token = secrets.token_urlsafe(32)

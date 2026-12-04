@@ -18,25 +18,17 @@ from pathlib import Path
 import uvicorn
 
 from server.app import create_app
-from server.discovery import DEFAULT_PORT, Responder
+from server.discovery import DEFAULT_PORT, Responder, lan_ip
 
 log = logging.getLogger("roomscan")
 
 HTTP_PORT = 8787
+DASHBOARD_PORT = 8789  # loopback only: adb reverse forwards HTTP_PORT, never this one
 ADB_POLL_S = 10
 
 
 def default_home() -> Path:
     return Path(os.environ.get("ROOMSCAN_HOME") or Path.home() / "roomscan" / "data")
-
-
-def _lan_ip() -> str | None:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))  # no packet is sent; this only picks the interface
-            return s.getsockname()[0]
-    except OSError:
-        return None
 
 
 def _find_adb() -> str | None:
@@ -73,12 +65,25 @@ def _keep_usb_tunnel(adb: str, port: int) -> None:
         time.sleep(ADB_POLL_S)
 
 
+def _listen(host: str, port: int) -> socket.socket:
+    """A bound TCP socket. Windows gets exclusive use (SO_REUSEADDR there allows port theft)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((host, port))
+    s.set_inheritable(True)
+    return s
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m server", description=__doc__)
     ap.add_argument("--home", type=Path, default=default_home(), help="where scans are kept")
     ap.add_argument("--host", default="0.0.0.0", help="address to listen on")
     ap.add_argument("--port", type=int, default=HTTP_PORT)
     ap.add_argument("--discovery-port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--dashboard-port", type=int, default=DASHBOARD_PORT)
     ap.add_argument("--no-browser", action="store_true", help="do not open the dashboard")
     ap.add_argument("--no-usb", action="store_true", help="do not set up the USB tunnel")
     args = ap.parse_args(argv)
@@ -86,7 +91,12 @@ def main(argv: list[str] | None = None) -> int:
 
     name = platform.node() or "This computer"
     args.home.mkdir(parents=True, exist_ok=True)
-    app = create_app(args.home, name=name)
+    app = create_app(args.home, name=name, port=args.port, dashboard_port=args.dashboard_port)
+    try:
+        sockets = [_listen(args.host, args.port), _listen("127.0.0.1", args.dashboard_port)]
+    except OSError as e:
+        log.error("cannot listen (%s): is the server already running?", e)
+        return 1
     try:
         responder = Responder(name, args.port, args.discovery_port)
         responder.start()
@@ -95,15 +105,15 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("automatic discovery is off (%s); type the address in the app instead", e)
     if not args.no_usb and (adb := _find_adb()):
         threading.Thread(target=_keep_usb_tunnel, args=(adb, args.port), daemon=True).start()
-    url = f"http://localhost:{args.port}"
+    url = f"http://localhost:{args.dashboard_port}"
     log.info("dashboard  %s", url)
-    log.info("phone      %s:%d", _lan_ip() or "<this computer's IP>", args.port)
+    log.info("phone      %s:%d", lan_ip() or "<this computer's IP>", args.port)
     log.info("pair code  %s", app.state.auth.code)
     log.info("scans in   %s", args.home)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, [url]).start()
     try:
-        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+        uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=sockets)
     finally:
         if responder:
             responder.stop()
